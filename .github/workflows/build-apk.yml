@@ -21,9 +21,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Setup Gradle (No gradlew required)
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -44,9 +41,9 @@ jobs:
 
       - name: Build APK
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'nettally123' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'nettally' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'nettally123' }}
         run: |
           if [ "$HAS_KEYSTORE" = "true" ]; then
             gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.${{ github.run_number }}
