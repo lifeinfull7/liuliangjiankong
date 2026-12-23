@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = 0 // 0=总览, 1=月度, 2=应用, 3=测算, 4=设置
     private var selectedRange = SessionRange.TODAY
     private var selectedNet = NetworkFilter.ALL
-    private var showingSystemApps = false
+    private var selectedAppCategory = AppTypeFilter.ALL
     private var currentAppList: List<AppTrafficItem> = emptyList()
     private var selectedMonthYear = Calendar.getInstance().get(Calendar.YEAR)
     private var selectedMonthIndex = Calendar.getInstance().get(Calendar.MONTH)
@@ -416,7 +416,10 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(Color.parseColor("#2563EB"))
             setTypeface(null, Typeface.BOLD)
-            setOnClickListener { switchTab(2) }
+            setOnClickListener {
+                selectedAppCategory = AppTypeFilter.ALL
+                switchTab(2)
+            }
         })
         auditCard.addView(auditHead)
 
@@ -467,11 +470,11 @@ class MainActivity : AppCompatActivity() {
 
         val splitRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         splitRow.addView(splitBox(str.userApps, "#2563EB", userTotal, userMobile, userWifi) {
-            showingSystemApps = false
+            selectedAppCategory = AppTypeFilter.USER_ONLY
             switchTab(2)
         })
         splitRow.addView(splitBox(str.sysApps, "#D97706", sysTotal, sysMobile, sysWifi) {
-            showingSystemApps = true
+            selectedAppCategory = AppTypeFilter.SYSTEM_ONLY
             switchTab(2)
         })
         auditCard.addView(splitRow)
@@ -922,12 +925,66 @@ class MainActivity : AppCompatActivity() {
         val (startMs, endMs) = repo.getTimeRange(selectedRange, getResetHour())
         val raw = repo.getCombinedAppTraffic(startMs, endMs, getExcludedPackages(), str)
         val nonZero = raw.filter { bytesForFilter(it, selectedNet) > 0L }
-        val userApps = nonZero.filter { !it.isSystemApp }.sortedByDescending { bytesForFilter(it, selectedNet) }
-        val sysApps = nonZero.filter { it.isSystemApp }.sortedByDescending { bytesForFilter(it, selectedNet) }
+            .sortedByDescending { bytesForFilter(it, selectedNet) }
+        val userApps = nonZero.filter { !it.isSystemApp }
+        val sysApps = nonZero.filter { it.isSystemApp }
 
-        val activeList = if (showingSystemApps) sysApps else userApps
+        val activeList = when (selectedAppCategory) {
+            AppTypeFilter.ALL -> nonZero
+            AppTypeFilter.USER_ONLY -> userApps
+            AppTypeFilter.SYSTEM_ONLY -> sysApps
+        }
         currentAppList = activeList
 
+        val allAppsTotal = nonZero.sumOf { bytesForFilter(it, selectedNet) }
+        val userAppsTotal = userApps.sumOf { bytesForFilter(it, selectedNet) }
+        val sysAppsTotal = sysApps.sumOf { bytesForFilter(it, selectedNet) }
+        val allMobileSum = nonZero.sumOf { it.mobileTotal }
+        val allWifiSum = nonZero.sumOf { it.wifiTotal }
+
+        // 总流量汇总卡片
+        val totalCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(10)) }
+        }
+        val totalTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        totalTopRow.addView(TextView(this).apply {
+            text = str.rangeTotalTitle(str.rangeLabel(selectedRange), str.netFilterShort(selectedNet))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        totalTopRow.addView(TextView(this).apply {
+            text = fmtBytes(allAppsTotal)
+            textSize = 19f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F766E"))
+        })
+        totalCard.addView(totalTopRow)
+        totalCard.addView(TextView(this).apply {
+            text = if (selectedNet == NetworkFilter.ALL) {
+                "${str.monthRowSub(fmtBytes(userAppsTotal), fmtBytes(sysAppsTotal))}\n" +
+                        "${str.mobileShortVal(fmtBytes(allMobileSum))}  ·  ${str.wifiShortVal(fmtBytes(allWifiSum))}"
+            } else {
+                str.monthRowSub(fmtBytes(userAppsTotal), fmtBytes(sysAppsTotal))
+            }
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(5), 0, 0)
+            setLineSpacing(dpf(2f), 1f)
+        })
+        col.addView(totalCard)
+
+        // 三段切换条：总流量 | 用户 | 系统
         val segmentBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundedBg("#E6ECF5", 14)
@@ -942,8 +999,10 @@ class MainActivity : AppCompatActivity() {
             return TextView(this).apply {
                 text = title
                 gravity = Gravity.CENTER
-                textSize = 13.5f
-                setPadding(dp(8), dp(10), dp(8), dp(10))
+                textSize = 12.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(4), dp(9), dp(4), dp(9))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 if (selected) {
                     background = roundedBg("#FFFFFF", 11)
@@ -959,15 +1018,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        segmentBox.addView(segBtn(str.userAppsCount(userApps.size), !showingSystemApps, "#2563EB") {
-            if (showingSystemApps) {
-                showingSystemApps = false
+        segmentBox.addView(segBtn(str.totalAppsCount(nonZero.size), selectedAppCategory == AppTypeFilter.ALL, "#0F766E") {
+            if (selectedAppCategory != AppTypeFilter.ALL) {
+                selectedAppCategory = AppTypeFilter.ALL
                 switchTab(2)
             }
         })
-        segmentBox.addView(segBtn(str.sysAppsCount(sysApps.size), showingSystemApps, "#D97706") {
-            if (!showingSystemApps) {
-                showingSystemApps = true
+        segmentBox.addView(segBtn(str.userAppsCount(userApps.size), selectedAppCategory == AppTypeFilter.USER_ONLY, "#2563EB") {
+            if (selectedAppCategory != AppTypeFilter.USER_ONLY) {
+                selectedAppCategory = AppTypeFilter.USER_ONLY
+                switchTab(2)
+            }
+        })
+        segmentBox.addView(segBtn(str.sysAppsCount(sysApps.size), selectedAppCategory == AppTypeFilter.SYSTEM_ONLY, "#D97706") {
+            if (selectedAppCategory != AppTypeFilter.SYSTEM_ONLY) {
+                selectedAppCategory = AppTypeFilter.SYSTEM_ONLY
                 switchTab(2)
             }
         })
@@ -1023,7 +1088,11 @@ class MainActivity : AppCompatActivity() {
         col.addView(filterRow)
 
         val sideTotal = activeList.sumOf { bytesForFilter(it, selectedNet) }
-        val sideLabel = if (showingSystemApps) str.sysApps else str.userApps
+        val sideLabel = when (selectedAppCategory) {
+            AppTypeFilter.ALL -> str.totalTraffic
+            AppTypeFilter.USER_ONLY -> str.userApps
+            AppTypeFilter.SYSTEM_ONLY -> str.sysApps
+        }
         col.addView(TextView(this).apply {
             text = str.appsSummaryHint(str.rangeLabel(selectedRange), sideLabel, fmtBytes(sideTotal))
             textSize = 12f
@@ -1043,7 +1112,12 @@ class MainActivity : AppCompatActivity() {
             val rv = RecyclerView(this).apply {
                 layoutManager = LinearLayoutManager(this@MainActivity)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-                adapter = AppTrafficAdapter(activeList, sideTotal, selectedNet, showingSystemApps)
+                adapter = AppTrafficAdapter(
+                    activeList,
+                    sideTotal,
+                    selectedNet,
+                    selectedAppCategory == AppTypeFilter.ALL
+                )
             }
             col.addView(rv)
         }
@@ -1159,7 +1233,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun exportCurrentCsv() {
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val cat = if (showingSystemApps) "System" else "User"
+        val cat = when (selectedAppCategory) {
+            AppTypeFilter.ALL -> "Total"
+            AppTypeFilter.USER_ONLY -> "User"
+            AppTypeFilter.SYSTEM_ONLY -> "System"
+        }
         val file = File(getExternalFilesDir(null), "NetTally_${cat}_${selectedRange.name}_$ts.csv")
         file.bufferedWriter().use { out ->
             out.appendLine("type,app_name,package_name,uid,mobile_rx,mobile_tx,mobile_total,wifi_rx,wifi_tx,wifi_total,all_total")
@@ -1735,12 +1813,13 @@ class MainActivity : AppCompatActivity() {
         private val items: List<AppTrafficItem>,
         private val totalSum: Long,
         private val netFilter: NetworkFilter,
-        private val isSystemTab: Boolean
+        private val showTypeBadge: Boolean
     ) : RecyclerView.Adapter<AppTrafficAdapter.VH>() {
 
         inner class VH(
             val root: LinearLayout,
             val icon: ImageView,
+            val badgeTv: TextView,
             val nameTv: TextView,
             val totalTv: TextView,
             val subTv: TextView,
@@ -1775,6 +1854,15 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
+            val tvBadge = TextView(parent.context).apply {
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(5), dp(1), dp(5), dp(1))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, dp(6), 0) }
+            }
             val tvName = TextView(parent.context).apply {
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
@@ -1788,6 +1876,7 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setPadding(dp(8), 0, 0, 0)
             }
+            topRow.addView(tvBadge)
             topRow.addView(tvName)
             topRow.addView(tvTotal)
 
@@ -1809,7 +1898,7 @@ class MainActivity : AppCompatActivity() {
 
             card.addView(iv)
             card.addView(rightCol)
-            return VH(card, iv, tvName, tvTotal, tvSub, bar)
+            return VH(card, iv, tvBadge, tvName, tvTotal, tvSub, bar)
         }
 
         override fun getItemCount(): Int = items.size
@@ -1817,10 +1906,19 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             val bytes = bytesForFilter(item, netFilter)
-            val accentHex = if (isSystemTab) "#D97706" else "#2563EB"
-            val barHex = if (isSystemTab) "#F59E0B" else "#3B82F6"
+            val accentHex = if (item.isSystemApp) "#D97706" else "#2563EB"
+            val barHex = if (item.isSystemApp) "#F59E0B" else "#3B82F6"
 
             holder.icon.setImageDrawable(getAppIcon(item.packageName, item.isSystemApp))
+            if (showTypeBadge) {
+                holder.badgeTv.visibility = View.VISIBLE
+                holder.badgeTv.text = if (item.isSystemApp) str.tagSys else str.tagUser
+                holder.badgeTv.setTextColor(Color.parseColor(accentHex))
+                holder.badgeTv.background = roundedBg(if (item.isSystemApp) "#FFFBEB" else "#EFF6FF", 6)
+            } else {
+                holder.badgeTv.visibility = View.GONE
+            }
+
             holder.nameTv.text = item.appName
             holder.totalTv.text = fmtBytes(bytes)
             holder.totalTv.setTextColor(Color.parseColor(accentHex))

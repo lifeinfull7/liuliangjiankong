@@ -220,8 +220,19 @@ class AppStrings(val lang: AppLanguage) {
     // Apps
     val appsTitle get() = pick("应用流量", "應用流量", "앱별 데이터", "App Usage", "Data Aplikasi", "アプリ別使用量", "Dữ liệu ứng dụng")
     val exportCsv get() = pick("导出表格", "匯出表格", "CSV 내보내기", "Export CSV", "Eksport CSV", "CSV出力", "Xuất CSV")
-    fun userAppsCount(n: Int) = pick("用户应用 ($n)", "使用者應用 ($n)", "사용자 앱 ($n)", "User ($n)", "Pengguna ($n)", "ユーザー ($n)", "Người dùng ($n)")
-    fun sysAppsCount(n: Int) = pick("系统应用 ($n)", "系統應用 ($n)", "시스템 앱 ($n)", "System ($n)", "Sistem ($n)", "システム ($n)", "Hệ thống ($n)")
+    val totalTraffic get() = pick("总流量", "總流量", "전체 데이터", "Total Data", "Jumlah Data", "合計データ", "Tổng lưu lượng")
+    fun totalAppsCount(n: Int) = pick("总流量 ($n)", "總流量 ($n)", "전체 ($n)", "Total ($n)", "Jumlah ($n)", "合計 ($n)", "Tổng ($n)")
+    fun userAppsCount(n: Int) = pick("用户 ($n)", "使用者 ($n)", "사용자 ($n)", "User ($n)", "Pengguna ($n)", "ユーザー ($n)", "Người dùng ($n)")
+    fun sysAppsCount(n: Int) = pick("系统 ($n)", "系統 ($n)", "시스템 ($n)", "System ($n)", "Sistem ($n)", "システム ($n)", "Hệ thống ($n)")
+    fun rangeTotalTitle(range: String, net: String) = pick(
+        "${range}总流量（$net）",
+        "${range}總流量（$net）",
+        "$range 전체 데이터 ($net)",
+        "$range Total ($net)",
+        "Jumlah $range ($net)",
+        "${range}の合計（$net）",
+        "Tổng $range ($net)"
+    )
     fun appsSummaryHint(range: String, side: String, total: String) = pick(
         "${range}${side}共消耗 $total · 点击看详情，长按复制包名",
         "${range}${side}共消耗 $total · 點擊看詳情，長按複製套件名稱",
