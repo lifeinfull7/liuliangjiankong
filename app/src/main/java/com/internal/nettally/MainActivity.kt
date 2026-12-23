@@ -2,19 +2,25 @@ package com.internal.nettally
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -34,14 +40,25 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var repo: TrafficRepository
     private lateinit var contentContainer: FrameLayout
-    private lateinit var tabButtons: List<TextView>
+    private lateinit var navItems: List<Pair<LinearLayout, Pair<NavIconView, TextView>>>
 
     private var currentTab = 0
     private var selectedRange = SessionRange.TODAY
     private var selectedNet = NetworkFilter.ALL
-    private var selectedType = AppTypeFilter.ALL
+    private var showingSystemApps = false // false = 左侧「用户应用」, true = 右侧「系统应用」
     private var currentAppList: List<AppTrafficItem> = emptyList()
 
+    private data class DeltaRow(
+        val name: String,
+        val pkg: String,
+        val isSys: Boolean,
+        val dm: Long,
+        val dw: Long
+    ) {
+        val total: Long get() = dm + dw
+    }
+
+    private val iconCache = HashMap<String, Drawable>()
     private val prefs by lazy { getSharedPreferences("nettally_prefs", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,7 +67,7 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            setBackgroundColor(Color.parseColor("#F4F6FA"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -77,60 +94,110 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dpf(v: Float): Float = v * resources.displayMetrics.density
 
-    private fun cardBg(fillHex: String, radiusDp: Int = 16, strokeHex: String? = null): GradientDrawable {
+    private fun roundedBg(fillHex: String, radiusDp: Int = 16, strokeHex: String? = null, strokeDp: Int = 1): GradientDrawable {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
-            cornerRadius = dp(radiusDp).toFloat()
-            if (strokeHex != null) setStroke(dp(1), Color.parseColor(strokeHex))
+            cornerRadius = dpf(radiusDp.toFloat())
+            if (strokeHex != null) setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun pillButton(
+        label: String,
+        bgHex: String = "#2563EB",
+        textHex: String = "#FFFFFF",
+        strokeHex: String? = null,
+        radiusDp: Int = 12,
+        textSp: Float = 13.5f,
+        padH: Int = 14,
+        padV: Int = 10,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = textSp
+            setTextColor(Color.parseColor(textHex))
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = roundedBg(bgHex, radiusDp, strokeHex)
+            setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
+            setOnClickListener { onClick() }
         }
     }
 
     private fun buildBottomNav(): LinearLayout {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            elevation = dpf(10f)
+        }
+        wrapper.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#E8EDF5"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.WHITE)
-            elevation = dp(8).toFloat()
-            setPadding(dp(8), dp(8), dp(8), dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        val names = listOf("首页", "应用明细", "设置", "诊断")
-        tabButtons = names.mapIndexed { idx, title ->
-            TextView(this).apply {
+
+        val labels = listOf("总览", "应用", "测算", "设置")
+        navItems = labels.mapIndexed { idx, title ->
+            val icon = NavIconView(this, idx).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            }
+            val tv = TextView(this).apply {
                 text = title
+                textSize = 11f
                 gravity = Gravity.CENTER
-                textSize = 13f
-                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setPadding(0, dp(2), 0, 0)
+            }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(6), dp(6), dp(6))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(icon)
+                addView(tv)
                 setOnClickListener { switchTab(idx) }
             }
+            bar.addView(item)
+            item to (icon to tv)
         }
-        tabButtons.forEach { bar.addView(it) }
-        return bar
+        wrapper.addView(bar)
+        return wrapper
     }
 
     private fun switchTab(index: Int) {
         currentTab = index
-        tabButtons.forEachIndexed { idx, tv ->
-            if (idx == index) {
-                tv.setTextColor(Color.parseColor("#1D4ED8"))
+        navItems.forEachIndexed { idx, pair ->
+            val box = pair.first
+            val icon = pair.second.first
+            val tv = pair.second.second
+            val active = idx == index
+            icon.setSelectedState(active)
+            if (active) {
+                tv.setTextColor(Color.parseColor("#2563EB"))
                 tv.setTypeface(null, Typeface.BOLD)
-                tv.background = cardBg("#EFF6FF", 20)
+                box.background = roundedBg("#EFF6FF", 14)
             } else {
                 tv.setTextColor(Color.parseColor("#64748B"))
                 tv.setTypeface(null, Typeface.NORMAL)
-                tv.background = null
+                box.background = null
             }
         }
         contentContainer.removeAllViews()
         val view = when (index) {
             0 -> buildHomeView()
             1 -> buildAppsView()
-            2 -> buildSettingsView()
-            else -> buildDiagnosticsView()
+            2 -> buildDiagnosticsView()
+            else -> buildSettingsView()
         }
         contentContainer.addView(view)
     }
@@ -140,20 +207,78 @@ class MainActivity : AppCompatActivity() {
 
     private fun getResetHour(): Int = prefs.getInt("reset_hour", 0)
 
+    private fun getAppIcon(packageName: String, isSystemApp: Boolean): Drawable {
+        iconCache[packageName]?.let { return it }
+        val loaded: Drawable = try {
+            packageManager.getApplicationIcon(packageName)
+        } catch (_: Exception) {
+            val (badgeText, colorHex) = when (packageName) {
+                "uid.0" -> "系统" to "#64748B"
+                "uid.tethering" -> "热点" to "#0EA5E9"
+                "uid.removed" -> "已删" to "#94A3B8"
+                else -> (if (isSystemApp) "SYS" else "APP") to (if (isSystemApp) "#F59E0B" else "#3B82F6")
+            }
+            createFallbackIcon(badgeText, colorHex)
+        }
+        iconCache[packageName] = loaded
+        return loaded
+    }
+
+    private fun createFallbackIcon(label: String, bgHex: String): Drawable {
+        val size = dp(42)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(bgHex) }
+        canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), dpf(11f), dpf(11f), paint)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = dpf(if (label.length <= 2) 13f else 11f)
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, size / 2f, baseline, textPaint)
+        return BitmapDrawable(resources, bmp)
+    }
+
+    // ==================== TAB 0: 总览 ====================
     private fun buildHomeView(): View {
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(20))
+            setPadding(dp(16), dp(22), dp(16), dp(20))
         }
         scroll.addView(col)
 
-        col.addView(TextView(this).apply {
-            text = "流量核对 · 今日总览"
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+        // 顶部标题栏
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(12))
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply {
+                text = "今日流量"
+                textSize = 24f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = "当前网络：${repo.getCurrentNetworkLabel()}"
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+        topRow.addView(titleCol)
+        topRow.addView(pillButton("刷新", "#FFFFFF", "#334155", "#E2E8F0", 18, 12.5f, 14, 7) {
+            switchTab(0)
+            Toast.makeText(this, "已刷新最新数据", Toast.LENGTH_SHORT).show()
         })
+        col.addView(topRow)
 
         if (!repo.hasUsagePermission()) {
             col.addView(buildPermissionBanner())
@@ -165,16 +290,25 @@ class MainActivity : AppCompatActivity() {
             repo.getCombinedAppTraffic(startMs, endMs, getExcludedPackages())
         } else emptyList()
 
+        // 双卡：移动数据 + Wi-Fi
         val cardRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(16), 0, dp(12))
+            setPadding(0, dp(4), 0, dp(12))
         }
 
-        fun metricCard(title: String, total: Long, tx: Long, rx: Long, bgHex: String, accentHex: String): LinearLayout {
+        fun heroCard(
+            title: String,
+            total: Long,
+            tx: Long,
+            rx: Long,
+            bgHex: String,
+            strokeHex: String,
+            accentHex: String
+        ): LinearLayout {
             return LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = cardBg(bgHex, 18)
-                setPadding(dp(14), dp(16), dp(14), dp(16))
+                background = roundedBg(bgHex, 20, strokeHex)
+                setPadding(dp(15), dp(16), dp(15), dp(15))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(dp(4), 0, dp(4), 0)
                 }
@@ -186,116 +320,202 @@ class MainActivity : AppCompatActivity() {
                 })
                 addView(TextView(context).apply {
                     text = fmtBytes(total)
-                    textSize = 22f
+                    textSize = 23f
                     setTextColor(Color.parseColor("#0F172A"))
                     setTypeface(null, Typeface.BOLD)
                     setPadding(0, dp(6), 0, dp(10))
                 })
                 addView(TextView(context).apply {
-                    text = "发送: ${fmtBytes(tx)}\n接收: ${fmtBytes(rx)}"
+                    text = "上传 ${fmtBytes(tx)}"
                     textSize = 12f
-                    setTextColor(Color.parseColor("#334155"))
-                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setTextColor(Color.parseColor("#475569"))
+                })
+                addView(TextView(context).apply {
+                    text = "下载 ${fmtBytes(rx)}"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#475569"))
+                    setPadding(0, dp(2), 0, 0)
                 })
             }
         }
 
-        cardRow.addView(metricCard("移动数据", deviceSum.mobileTotal, deviceSum.mobileTx, deviceSum.mobileRx, "#FEE2E2", "#DC2626"))
-        cardRow.addView(metricCard("Wi-Fi", deviceSum.wifiTotal, deviceSum.wifiTx, deviceSum.wifiRx, "#DCFCE7", "#15803D"))
+        cardRow.addView(heroCard("移动数据", deviceSum.mobileTotal, deviceSum.mobileTx, deviceSum.mobileRx, "#FFF1F2", "#FECDD3", "#E11D48"))
+        cardRow.addView(heroCard("Wi-Fi", deviceSum.wifiTotal, deviceSum.wifiTx, deviceSum.wifiRx, "#ECFDF5", "#A7F3D0", "#059669"))
         col.addView(cardRow)
 
+        // 谁用了你的流量（用户 vs 系统）
         val userMobile = apps.filter { !it.isSystemApp }.sumOf { it.mobileTotal }
         val sysMobile = apps.filter { it.isSystemApp }.sumOf { it.mobileTotal }
         val userWifi = apps.filter { !it.isSystemApp }.sumOf { it.wifiTotal }
         val sysWifi = apps.filter { it.isSystemApp }.sumOf { it.wifiTotal }
-
-        val diffMobile = deviceSum.mobileTotal - (userMobile + sysMobile)
-        val diffWifi = deviceSum.wifiTotal - (userWifi + sysWifi)
+        val userTotal = userMobile + userWifi
+        val sysTotal = sysMobile + sysWifi
+        val combinedSum = userTotal + sysTotal
 
         val auditCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", 16, "#E2E8F0")
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundedBg("#FFFFFF", 20, "#E8EDF5")
+            setPadding(dp(16), dp(16), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(4), dp(4), dp(4), dp(14)) }
+            ).apply { setMargins(dp(4), 0, dp(4), dp(14)) }
         }
-        auditCard.addView(TextView(this).apply {
-            text = "用户APP / 系统APP 流量去向核对（今日）"
-            textSize = 15f
+
+        val auditHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        auditHead.addView(TextView(this).apply {
+            text = "流量去向（今日）"
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        auditCard.addView(TextView(this).apply {
-            text = buildString {
-                appendLine("【移动数据】")
-                appendLine("  用户APP合计：${fmtBytes(userMobile)}")
-                appendLine("  系统APP合计：${fmtBytes(sysMobile)}")
-                appendLine("  系统差额（底层/未归属）：${fmtSignedBytes(diffMobile)}")
-                appendLine()
-                appendLine("【Wi-Fi】")
-                appendLine("  用户APP合计：${fmtBytes(userWifi)}")
-                appendLine("  系统APP合计：${fmtBytes(sysWifi)}")
-                append("  系统差额（底层/未归属）：${fmtSignedBytes(diffWifi)}")
-            }
+        auditHead.addView(TextView(this).apply {
+            text = "看明细 ›"
             textSize = 13f
-            setTextColor(Color.parseColor("#334155"))
-            setLineSpacing(dp(3).toFloat(), 1f)
+            setTextColor(Color.parseColor("#2563EB"))
+            setTypeface(null, Typeface.BOLD)
+            setOnClickListener { switchTab(1) }
+        })
+        auditCard.addView(auditHead)
+
+        // 占比双色条（蓝：用户软件，橙：系统软件）
+        val userRatio = if (combinedSum > 0L) userTotal.toFloat() / combinedSum.toFloat() else 0.5f
+        auditCard.addView(DualRatioBarView(this, userRatio).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)).apply {
+                setMargins(0, 0, 0, dp(12))
+            }
+        })
+
+        fun splitBox(
+            label: String,
+            dotHex: String,
+            totalBytes: Long,
+            mBytes: Long,
+            wBytes: Long,
+            onTap: () -> Unit
+        ): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg("#F8FAFC", 14, "#E8EDF5")
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                }
+                setOnClickListener { onTap() }
+                addView(TextView(context).apply {
+                    text = "● $label"
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(dotHex))
+                })
+                addView(TextView(context).apply {
+                    text = fmtBytes(totalBytes)
+                    textSize = 17f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#0F172A"))
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+                addView(TextView(context).apply {
+                    text = "移动 ${fmtBytes(mBytes)}\nWi-Fi ${fmtBytes(wBytes)}"
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor("#64748B"))
+                    setLineSpacing(dpf(2f), 1f)
+                })
+            }
+        }
+
+        val splitRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        splitRow.addView(splitBox("用户应用", "#2563EB", userTotal, userMobile, userWifi) {
+            showingSystemApps = false
+            switchTab(1)
+        })
+        splitRow.addView(splitBox("系统应用", "#D97706", sysTotal, sysMobile, sysWifi) {
+            showingSystemApps = true
+            switchTab(1)
+        })
+        auditCard.addView(splitRow)
+
+        val diffAll = (deviceSum.mobileTotal + deviceSum.wifiTotal) - combinedSum
+        auditCard.addView(TextView(this).apply {
+            text = "提示：点击上方卡片可直接看对应列表。总计与分项差额 ${fmtSignedBytes(diffAll)}（系统按小时结算会略有偏差，属正常现象）。"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(4), dp(10), dp(4), 0)
+            setLineSpacing(dpf(2f), 1f)
         })
         col.addView(auditCard)
 
+        // 本周趋势卡片
         val chartCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", 16, "#E2E8F0")
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundedBg("#FFFFFF", 20, "#E8EDF5")
+            setPadding(dp(16), dp(16), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(dp(4), 0, dp(4), dp(12)) }
         }
-        chartCard.addView(TextView(this).apply {
-            text = "本周概要（蓝: 移动数据  绿: Wi-Fi）"
-            textSize = 15f
+        val chartHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        chartHead.addView(TextView(this).apply {
+            text = "本周每天用量"
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        val chartView = WeeklyBarChartView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+        chartHead.addView(TextView(this).apply {
+            text = "● 移动"
+            textSize = 12f
+            setTextColor(Color.parseColor("#3B82F6"))
+            setPadding(0, 0, dp(10), 0)
+        })
+        chartHead.addView(TextView(this).apply {
+            text = "● Wi-Fi"
+            textSize = 12f
+            setTextColor(Color.parseColor("#10B981"))
+        })
+        chartCard.addView(chartHead)
+
+        chartCard.addView(WeeklyBarChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210))
             setData(repo.getWeeklySummary())
-        }
-        chartCard.addView(chartView)
+        })
         col.addView(chartCard)
 
         return scroll
     }
 
+    // ==================== TAB 1: 应用列表（带图标 + 左右分开用户/系统切换） ====================
     private fun buildAppsView(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(16), dp(14), dp(8))
+            setPadding(dp(14), dp(20), dp(14), dp(6))
         }
 
+        // 顶部栏
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(10))
         }
         headerRow.addView(TextView(this).apply {
-            text = "应用使用明细"
-            textSize = 20f
+            text = "应用流量"
+            textSize = 23f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        headerRow.addView(Button(this).apply {
-            text = "筛选"
-            setOnClickListener { showFilterDialog() }
-        })
-        headerRow.addView(Button(this).apply {
-            text = "导出CSV"
-            setOnClickListener { exportCurrentCsv() }
+        headerRow.addView(pillButton("导出表格", "#FFFFFF", "#334155", "#E2E8F0", 16, 12.5f, 12, 7) {
+            exportCurrentCsv()
         })
         col.addView(headerRow)
 
@@ -306,115 +526,208 @@ class MainActivity : AppCompatActivity() {
 
         val (startMs, endMs) = repo.getTimeRange(selectedRange, getResetHour())
         val raw = repo.getCombinedAppTraffic(startMs, endMs, getExcludedPackages())
+        val nonZero = raw.filter { bytesForFilter(it, selectedNet) > 0L }
+        val userApps = nonZero.filter { !it.isSystemApp }.sortedByDescending { bytesForFilter(it, selectedNet) }
+        val sysApps = nonZero.filter { it.isSystemApp }.sortedByDescending { bytesForFilter(it, selectedNet) }
 
-        val filtered = raw.filter { item ->
-            val typeOk = when (selectedType) {
-                AppTypeFilter.ALL -> true
-                AppTypeFilter.USER_ONLY -> !item.isSystemApp
-                AppTypeFilter.SYSTEM_ONLY -> item.isSystemApp
-            }
-            val bytes = bytesForFilter(item, selectedNet)
-            typeOk && bytes > 0L
-        }.sortedByDescending { bytesForFilter(it, selectedNet) }
+        val activeList = if (showingSystemApps) sysApps else userApps
+        currentAppList = activeList
 
-        currentAppList = filtered
-
-        val totalSum = filtered.sumOf { bytesForFilter(it, selectedNet) }
-        val userCount = filtered.count { !it.isSystemApp }
-        val sysCount = filtered.count { it.isSystemApp }
-
-        col.addView(TextView(this).apply {
-            text = "条件：${selectedRange.label} | ${selectedNet.label} | ${selectedType.label}\n" +
-                    "汇总：${fmtBytes(totalSum)}（共 ${filtered.size} 项：用户 $userCount / 系统 $sysCount）"
-            textSize = 13f
-            setTextColor(Color.parseColor("#334155"))
-            background = cardBg("#EFF6FF", 12)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        // 左右分开切换条：左「用户应用」 | 右「系统应用」
+        val segmentBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBg("#E6ECF5", 14)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(8), 0, dp(10)) }
+            ).apply { setMargins(0, 0, 0, dp(10)) }
+        }
+
+        fun segBtn(title: String, selected: Boolean, activeColorHex: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = title
+                gravity = Gravity.CENTER
+                textSize = 14f
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                if (selected) {
+                    background = roundedBg("#FFFFFF", 11)
+                    elevation = dpf(2f)
+                    setTextColor(Color.parseColor(activeColorHex))
+                    setTypeface(null, Typeface.BOLD)
+                } else {
+                    background = null
+                    setTextColor(Color.parseColor("#64748B"))
+                    setTypeface(null, Typeface.NORMAL)
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        segmentBox.addView(segBtn("用户应用 (${userApps.size})", !showingSystemApps, "#2563EB") {
+            if (showingSystemApps) {
+                showingSystemApps = false
+                switchTab(1)
+            }
+        })
+        segmentBox.addView(segBtn("系统应用 (${sysApps.size})", showingSystemApps, "#D97706") {
+            if (!showingSystemApps) {
+                showingSystemApps = true
+                switchTab(1)
+            }
+        })
+        col.addView(segmentBox)
+
+        // 快捷筛选条（左侧时间选择 + 右侧网络切换）
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+
+        filterRow.addView(pillButton("${selectedRange.label} ▾", "#FFFFFF", "#0F172A", "#DCE3EE", 14, 12.5f, 12, 7) {
+            showRangePicker()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, dp(8), 0) }
         })
 
-        val rv = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-            adapter = AppTrafficAdapter(filtered, totalSum, selectedNet)
+        val netGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = Gravity.END
         }
-        col.addView(rv)
+        val netOptions = listOf(
+            NetworkFilter.ALL to "全部",
+            NetworkFilter.MOBILE to "移动",
+            NetworkFilter.WIFI to "Wi-Fi"
+        )
+        netOptions.forEach { (nf, shortName) ->
+            val isSel = selectedNet == nf
+            netGroup.addView(
+                pillButton(
+                    shortName,
+                    if (isSel) "#2563EB" else "#FFFFFF",
+                    if (isSel) "#FFFFFF" else "#475569",
+                    if (isSel) null else "#DCE3EE",
+                    14,
+                    12f,
+                    11,
+                    7
+                ) {
+                    if (selectedNet != nf) {
+                        selectedNet = nf
+                        switchTab(1)
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(dp(4), 0, 0, 0) }
+                }
+            )
+        }
+        filterRow.addView(netGroup)
+        col.addView(filterRow)
+
+        // 当前分类汇总条
+        val sideTotal = activeList.sumOf { bytesForFilter(it, selectedNet) }
+        val sideLabel = if (showingSystemApps) "系统应用" else "用户应用"
+        col.addView(TextView(this).apply {
+            text = "${selectedRange.label}${sideLabel}共消耗 ${fmtBytes(sideTotal)} · 点击任意应用可看详情"
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(4), dp(2), dp(4), dp(8))
+        })
+
+        if (activeList.isEmpty()) {
+            col.addView(TextView(this).apply {
+                text = "当前条件下暂无流量记录"
+                gravity = Gravity.CENTER
+                textSize = 14f
+                setTextColor(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            })
+        } else {
+            val rv = RecyclerView(this).apply {
+                layoutManager = LinearLayoutManager(this@MainActivity)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                adapter = AppTrafficAdapter(activeList, sideTotal, selectedNet, showingSystemApps)
+            }
+            col.addView(rv)
+        }
         return col
     }
 
-    private fun showFilterDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(8))
-        }
-
-        var tmpRange = selectedRange
-        var tmpNet = selectedNet
-        var tmpType = selectedType
-
-        fun <T> addSelector(title: String, items: List<T>, current: T, labelOf: (T) -> String, onPick: (T) -> Unit) {
-            layout.addView(TextView(this).apply {
-                text = title
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(8), 0, dp(6))
-            })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val btns = mutableListOf<TextView>()
-            fun refreshStyles(sel: T) {
-                items.forEachIndexed { i, it ->
-                    val b = btns[i]
-                    if (it == sel) {
-                        b.background = cardBg("#DBEAFE", 10, "#2563EB")
-                        b.setTextColor(Color.parseColor("#1D4ED8"))
-                        b.setTypeface(null, Typeface.BOLD)
-                    } else {
-                        b.background = cardBg("#F1F5F9", 10)
-                        b.setTextColor(Color.parseColor("#334155"))
-                        b.setTypeface(null, Typeface.NORMAL)
-                    }
-                }
-            }
-            items.forEach { item ->
-                val tv = TextView(this).apply {
-                    text = labelOf(item)
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { setMargins(0, dp(3), 0, dp(3)) }
-                    setOnClickListener {
-                        onPick(item)
-                        refreshStyles(item)
-                    }
-                }
-                btns.add(tv)
-                row.addView(tv)
-            }
-            refreshStyles(current)
-            layout.addView(row)
-        }
-
-        addSelector("选择时间范围", SessionRange.values().toList(), tmpRange, { it.label }) { tmpRange = it }
-        addSelector("选择网络类型", NetworkFilter.values().toList(), tmpNet, { it.label }) { tmpNet = it }
-        addSelector("选择应用分类", AppTypeFilter.values().toList(), tmpType, { it.label }) { tmpType = it }
-
-        val scroll = ScrollView(this).apply { addView(layout) }
+    private fun showRangePicker() {
+        val items = SessionRange.values()
+        val labels = items.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("筛选应用流量")
-            .setView(scroll)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确定") { _, _ ->
-                selectedRange = tmpRange
-                selectedNet = tmpNet
-                selectedType = tmpType
+            .setTitle("选择统计时间")
+            .setItems(labels) { _, which ->
+                selectedRange = items[which]
+                switchTab(1)
+            }
+            .show()
+    }
+
+    private fun showAppDetailDialog(item: AppTrafficItem) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(8))
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(14))
+        }
+        top.addView(ImageView(this).apply {
+            setImageDrawable(getAppIcon(item.packageName, item.isSystemApp))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(0, 0, dp(12), 0) }
+        })
+        top.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = item.appName
+                textSize = 17f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = if (item.isSystemApp) "系统应用" else "用户应用"
+                textSize = 12f
+                setTextColor(Color.parseColor(if (item.isSystemApp) "#D97706" else "#2563EB"))
+            })
+        })
+        box.addView(top)
+
+        box.addView(TextView(this).apply {
+            text = buildString {
+                appendLine("移动数据：${fmtBytes(item.mobileTotal)}")
+                appendLine("  上传 ${fmtBytes(item.mobileTx)}  ·  下载 ${fmtBytes(item.mobileRx)}")
+                appendLine()
+                appendLine("Wi-Fi：${fmtBytes(item.wifiTotal)}")
+                appendLine("  上传 ${fmtBytes(item.wifiTx)}  ·  下载 ${fmtBytes(item.wifiRx)}")
+                appendLine()
+                appendLine("包名：${item.packageName}")
+                append("UID：${item.uid}")
+            }
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#334155"))
+            setLineSpacing(dpf(3f), 1f)
+        })
+
+        AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("关闭", null)
+            .setNeutralButton("排除此应用") { _, _ ->
+                val next = getExcludedPackages().toMutableSet()
+                next.add(item.packageName)
+                prefs.edit().putStringSet("excluded_pkgs", next).apply()
+                Toast.makeText(this, "已排除 ${item.appName}，可在设置中恢复", Toast.LENGTH_SHORT).show()
                 switchTab(1)
             }
             .show()
@@ -422,7 +735,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun exportCurrentCsv() {
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val file = File(getExternalFilesDir(null), "NetTally_${selectedRange.name}_$ts.csv")
+        val cat = if (showingSystemApps) "System" else "User"
+        val file = File(getExternalFilesDir(null), "NetTally_${cat}_${selectedRange.name}_$ts.csv")
         file.bufferedWriter().use { out ->
             out.appendLine("type,app_name,package_name,uid,mobile_rx,mobile_tx,mobile_total,wifi_rx,wifi_tx,wifi_total,all_total")
             currentAppList.forEach {
@@ -432,220 +746,115 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("CSV 导出成功")
-            .setMessage("文件路径：\n${file.absolutePath}\n\n共导出 ${currentAppList.size} 条应用记录。")
-            .setPositiveButton("知道了", null)
+            .setTitle("已导出表格")
+            .setMessage("共导出 ${currentAppList.size} 个应用记录。\n\n保存位置：\n${file.absolutePath}")
+            .setPositiveButton("好的", null)
             .show()
     }
 
-    private fun buildSettingsView(): View {
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(20))
-        }
-        scroll.addView(col)
-
-        col.addView(TextView(this).apply {
-            text = "设置与监控配置"
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, dp(14))
-        })
-
-        val permCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", 14, "#E2E8F0")
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-        val granted = repo.hasUsagePermission()
-        permCard.addView(TextView(this).apply {
-            text = if (granted) "使用情况访问权限：已授权 ✓" else "使用情况访问权限：未授权 ✗"
-            setTextColor(Color.parseColor(if (granted) "#15803D" else "#DC2626"))
-            setTypeface(null, Typeface.BOLD)
-        })
-        permCard.addView(Button(this).apply {
-            text = "打开系统授权页面"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-        })
-        col.addView(permCard)
-
-        val optCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", 14, "#E2E8F0")
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(12), 0, dp(12)) }
-        }
-
-        val swWarn = Switch(this).apply {
-            text = "启用流量预警提示（默认阈值 85%）"
-            isChecked = prefs.getBoolean("warn_enabled", false)
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean("warn_enabled", checked).apply()
-            }
-        }
-        optCard.addView(swWarn)
-
-        val btnResetHour = Button(this).apply {
-            text = "每日重置时间：${String.format("%02d:00", getResetHour())}（点击修改）"
-            setOnClickListener {
-                val hours = (0..23).map { String.format("%02d:00", it) }.toTypedArray()
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("选择每日重置小时")
-                    .setItems(hours) { _, which ->
-                        prefs.edit().putInt("reset_hour", which).apply()
-                        switchTab(2)
-                    }
-                    .show()
-            }
-        }
-        optCard.addView(btnResetHour)
-        col.addView(optCard)
-
-        val exclCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardBg("#FFFFFF", 14, "#E2E8F0")
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-        val excluded = getExcludedPackages()
-        exclCard.addView(TextView(this).apply {
-            text = "排除应用（不计入统计列表）：当前 ${excluded.size} 个"
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
-        })
-        if (excluded.isNotEmpty()) {
-            exclCard.addView(TextView(this).apply {
-                text = excluded.joinToString("\n")
-                textSize = 12f
-                setTextColor(Color.parseColor("#475569"))
-                setPadding(0, dp(6), 0, dp(6))
-            })
-        }
-        exclCard.addView(Button(this).apply {
-            text = "添加/管理排除包名"
-            setOnClickListener { showExcludeDialog() }
-        })
-        col.addView(exclCard)
-
-        col.addView(TextView(this).apply {
-            text = "包名：${packageName}（固定签名可免卸载覆盖升级）"
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(16), 0, 0)
-        })
-
-        return scroll
-    }
-
-    private fun showExcludeDialog() {
-        val input = EditText(this).apply {
-            hint = "输入要排除的应用包名，如 com.example.test"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("管理排除应用")
-            .setView(input)
-            .setPositiveButton("添加") { _, _ ->
-                val pkg = input.text.toString().trim()
-                if (pkg.isNotEmpty()) {
-                    val next = getExcludedPackages().toMutableSet()
-                    next.add(pkg)
-                    prefs.edit().putStringSet("excluded_pkgs", next).apply()
-                    switchTab(2)
-                }
-            }
-            .setNeutralButton("清空全部") { _, _ ->
-                prefs.edit().remove("excluded_pkgs").apply()
-                switchTab(2)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
+    // ==================== TAB 2: 时段测算（原诊断页，简单易懂） ====================
     private fun buildDiagnosticsView(): View {
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(20))
+            setPadding(dp(16), dp(22), dp(16), dp(20))
         }
         scroll.addView(col)
 
-        col.addView(TextView(this).apply {
-            text = "网络诊断与增量核对"
-            textSize = 22f
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(12))
+        }
+        headRow.addView(TextView(this).apply {
+            text = "时段测算"
+            textSize = 24f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        val netLabel = repo.getCurrentNetworkLabel()
+        headRow.addView(TextView(this).apply {
+            text = "● $netLabel"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (netLabel == "Wi-Fi") "#059669" else "#2563EB"))
+            background = roundedBg(if (netLabel == "Wi-Fi") "#ECFDF5" else "#EFF6FF", 16)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        })
+        col.addView(headRow)
 
+        // 易懂说明卡
         col.addView(TextView(this).apply {
-            text = "说明：点击「记录基线快照」锁定当前时间点各 APP 流量；运行测试一段时间后点击「对比净增量」，可精确看到每个用户/系统 APP 实际新增消耗了多少流量。"
+            text = "想知道刚才这段时间谁偷跑了流量？\n1. 先点「开始记录」\n2. 正常用一会儿手机\n3. 再点「查看用了多少」即可看到每个软件的新增流量"
             textSize = 13f
             setTextColor(Color.parseColor("#475569"))
-            background = cardBg("#FFFFFF", 12, "#E2E8F0")
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
             setPadding(dp(14), dp(12), dp(14), dp(12))
+            setLineSpacing(dpf(4f), 1f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(12), 0, dp(14)) }
+            ).apply { setMargins(0, 0, 0, dp(14)) }
         })
 
-        col.addView(TextView(this).apply {
-            text = "当前连接：${repo.getCurrentNetworkLabel()}"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1D4ED8"))
-            setPadding(0, dp(6), 0, dp(14))
-        })
-
-        val resultTv = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#0F172A"))
-            background = cardBg("#FFFFFF", 12, "#E2E8F0")
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            val savedTime = prefs.getLong("snapshot_time", 0L)
-            text = if (savedTime > 0L) {
-                val fmtTime = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(savedTime))
-                "已有基线快照：$fmtTime\n点击下方「对比净增量」查看区间消耗。"
-            } else {
-                "尚未记录基线快照。"
-            }
+        val resultContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(14), 0, 0) }
         }
 
-        col.addView(Button(this).apply {
-            text = "1. 记录基线快照（开始测算）"
-            setOnClickListener {
-                if (!repo.hasUsagePermission()) {
-                    Toast.makeText(context, "请先开启使用情况访问权限", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                saveBaselineSnapshot()
-                val fmtTime = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-                resultTv.text = "已记录基线快照：$fmtTime\n请正常使用/测试一段时间后再点击「对比净增量」。"
+        fun renderStatusHint(msg: String) {
+            resultContainer.removeAllViews()
+            resultContainer.addView(TextView(this).apply {
+                text = msg
+                textSize = 13.5f
+                setTextColor(Color.parseColor("#475569"))
+                background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                setLineSpacing(dpf(4f), 1f)
+            })
+        }
+
+        val savedTime = prefs.getLong("snapshot_time", 0L)
+        if (savedTime > 0L) {
+            val fmtTime = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(savedTime))
+            renderStatusHint("已开始记录：$fmtTime\n随时可以点上方「查看用了多少」来核对新增流量。")
+        } else {
+            renderStatusHint("还没开始记录，请先点上方蓝色按钮「开始记录」。")
+        }
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(pillButton("1. 开始记录", "#2563EB", "#FFFFFF", null, 14, 14f, 12, 13) {
+            if (!repo.hasUsagePermission()) {
+                Toast.makeText(this, "请先在总览或设置中开启权限", Toast.LENGTH_SHORT).show()
+                return@pillButton
+            }
+            saveBaselineSnapshot()
+            val fmtTime = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+            renderStatusHint("已记录起点：$fmtTime\n\n现在可以正常使用手机，过几分钟再点右侧绿色按钮查看结果。")
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, dp(6), 0)
             }
         })
 
-        col.addView(Button(this).apply {
-            text = "2. 对比净增量（结束测算）"
-            setOnClickListener {
-                if (!repo.hasUsagePermission()) {
-                    Toast.makeText(context, "请先开启使用情况访问权限", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                resultTv.text = computeSnapshotDelta()
+        btnRow.addView(pillButton("2. 查看用了多少", "#059669", "#FFFFFF", null, 14, 14f, 12, 13) {
+            if (!repo.hasUsagePermission()) {
+                Toast.makeText(this, "请先开启流量读取权限", Toast.LENGTH_SHORT).show()
+                return@pillButton
+            }
+            renderDeltaResult(resultContainer)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(6), 0, 0, 0)
             }
         })
 
-        col.addView(resultTv.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(12), 0, 0) }
-        })
-
+        col.addView(btnRow)
+        col.addView(resultContainer)
         return scroll
     }
 
@@ -657,8 +866,6 @@ class MainActivity : AppCompatActivity() {
         apps.forEach {
             val obj = JSONObject()
             obj.put("uid", it.uid)
-            obj.put("name", it.appName)
-            obj.put("sys", it.isSystemApp)
             obj.put("m", it.mobileTotal)
             obj.put("w", it.wifiTotal)
             arr.put(obj)
@@ -669,10 +876,20 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
-    private fun computeSnapshotDelta(): String {
+    private fun renderDeltaResult(container: LinearLayout) {
+        container.removeAllViews()
         val savedTime = prefs.getLong("snapshot_time", 0L)
         val rawJson = prefs.getString("snapshot_json", null)
-        if (savedTime == 0L || rawJson == null) return "请先点击「记录基线快照」。"
+        if (savedTime == 0L || rawJson == null) {
+            container.addView(TextView(this).apply {
+                text = "请先点击「1. 开始记录」。"
+                textSize = 14f
+                setTextColor(Color.parseColor("#475569"))
+                background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            })
+            return
+        }
 
         val baseMap = mutableMapOf<Int, Pair<Long, Long>>()
         val arr = JSONArray(rawJson)
@@ -684,15 +901,11 @@ class MainActivity : AppCompatActivity() {
         val (startMs, endMs) = repo.getTimeRange(SessionRange.THIS_MONTH, getResetHour())
         val current = repo.getCombinedAppTraffic(startMs, endMs, getExcludedPackages())
 
-        data class DeltaRow(val name: String, val isSys: Boolean, val dm: Long, val dw: Long) {
-            val total: Long get() = dm + dw
-        }
-
         val deltas = current.mapNotNull { item ->
             val (bm, bw) = baseMap[item.uid] ?: (0L to 0L)
             val dm = (item.mobileTotal - bm).coerceAtLeast(0L)
             val dw = (item.wifiTotal - bw).coerceAtLeast(0L)
-            if (dm + dw > 0L) DeltaRow(item.appName, item.isSystemApp, dm, dw) else null
+            if (dm + dw > 0L) DeltaRow(item.appName, item.packageName, item.isSystemApp, dm, dw) else null
         }.sortedByDescending { it.total }
 
         val userSum = deltas.filter { !it.isSys }.sumOf { it.total }
@@ -700,41 +913,315 @@ class MainActivity : AppCompatActivity() {
         val fmtStart = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(savedTime))
         val fmtEnd = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
 
-        return buildString {
-            appendLine("测算区间：$fmtStart → $fmtEnd")
-            appendLine("新增总计：${fmtBytes(userSum + sysSum)}")
-            appendLine("  用户APP新增：${fmtBytes(userSum)}")
-            appendLine("  系统APP新增：${fmtBytes(sysSum)}")
-            appendLine("------------------------------------")
-            if (deltas.isEmpty()) {
-                append("该时间段内暂无检测到新增流量（Android 系统统计通常有 1~3 分钟聚合延迟）。")
-            } else {
-                deltas.take(25).forEach {
-                    val tag = if (it.isSys) "[系统]" else "[用户]"
-                    appendLine("$tag ${it.name}: +${fmtBytes(it.total)} (移动 ${fmtBytes(it.dm)} / WiFi ${fmtBytes(it.dw)})")
+        val summaryCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(10)) }
+        }
+        summaryCard.addView(TextView(this).apply {
+            text = "测算时段：$fmtStart → $fmtEnd"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#64748B"))
+        })
+        summaryCard.addView(TextView(this).apply {
+            text = "共新增 ${fmtBytes(userSum + sysSum)}"
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            setPadding(0, dp(4), 0, dp(6))
+        })
+        summaryCard.addView(TextView(this).apply {
+            text = "用户应用 +${fmtBytes(userSum)}   ·   系统应用 +${fmtBytes(sysSum)}"
+            textSize = 13f
+            setTextColor(Color.parseColor("#334155"))
+        })
+        container.addView(summaryCard)
+
+        if (deltas.isEmpty()) {
+            container.addView(TextView(this).apply {
+                text = "这段时间暂未检测到新增流量。\n（注：安卓系统汇总流量有时会有 1~2 分钟延迟，稍后再点一次即可）"
+                textSize = 13f
+                setTextColor(Color.parseColor("#64748B"))
+                background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            })
+            return
+        }
+
+        deltas.take(30).forEach { row ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg("#FFFFFF", 14, "#E8EDF5")
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, dp(4), 0, dp(4)) }
+            }
+            card.addView(ImageView(this).apply {
+                setImageDrawable(getAppIcon(row.pkg, row.isSys))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(0, 0, dp(10), 0) }
+            })
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(context).apply {
+                    val tag = if (row.isSys) "系统" else "用户"
+                    text = "[$tag] ${row.name}"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#0F172A"))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                addView(TextView(context).apply {
+                    text = "移动 +${fmtBytes(row.dm)} · Wi-Fi +${fmtBytes(row.dw)}"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#64748B"))
+                })
+            }
+            card.addView(info)
+            card.addView(TextView(this).apply {
+                text = "+${fmtBytes(row.total)}"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (row.isSys) "#D97706" else "#2563EB"))
+                setPadding(dp(8), 0, 0, 0)
+            })
+            container.addView(card)
+        }
+    }
+
+    // ==================== TAB 3: 设置 ====================
+    private fun buildSettingsView(): View {
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(22), dp(16), dp(20))
+        }
+        scroll.addView(col)
+
+        col.addView(TextView(this).apply {
+            text = "设置"
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            setPadding(dp(2), 0, dp(2), dp(14))
+        })
+
+        // 权限卡
+        val granted = repo.hasUsagePermission()
+        val permCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+            setPadding(dp(16), dp(14), dp(14), dp(14))
+        }
+        permCard.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply {
+                text = "流量读取权限"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = if (granted) "已开启，可读取所有应用流量" else "未开启，请先授权"
+                textSize = 12.5f
+                setTextColor(Color.parseColor(if (granted) "#059669" else "#DC2626"))
+                setPadding(0, dp(3), 0, 0)
+            })
+        })
+        permCard.addView(pillButton("去设置", "#EFF6FF", "#2563EB", null, 12, 13f, 14, 8) {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        })
+        col.addView(permCard)
+
+        // 统计设置卡
+        val optCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(12), 0, dp(12)) }
+        }
+
+        val resetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        resetRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply {
+                text = "每日起点时间"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = "每天从几点开始重新计算今日流量"
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(2), 0, 0)
+            })
+        })
+        resetRow.addView(pillButton(String.format("%02d:00 ▾", getResetHour()), "#F1F5F9", "#0F172A", null, 12, 13f, 12, 7) {
+            val hours = (0..23).map { String.format("%02d:00", it) }.toTypedArray()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("选择每日起点时间")
+                .setItems(hours) { _, which ->
+                    prefs.edit().putInt("reset_hour", which).apply()
+                    switchTab(3)
+                }
+                .show()
+        })
+        optCard.addView(resetRow)
+
+        optCard.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#EEF2F7"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+
+        val swRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        swRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply {
+                text = "流量提醒"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = "达到预设流量比例时给出提示"
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(2), 0, 0)
+            })
+        })
+        swRow.addView(Switch(this).apply {
+            isChecked = prefs.getBoolean("warn_enabled", false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("warn_enabled", checked).apply()
+            }
+        })
+        optCard.addView(swRow)
+        col.addView(optCard)
+
+        // 排除应用卡
+        val excluded = getExcludedPackages()
+        val exclCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        val exclHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        exclHead.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply {
+                text = "已排除的应用（${excluded.size}）"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            addView(TextView(context).apply {
+                text = "在「应用」页点任意软件即可快速排除"
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(2), 0, 0)
+            })
+        })
+        exclHead.addView(pillButton("管理", "#F1F5F9", "#334155", null, 12, 13f, 14, 7) {
+            showExcludeDialog()
+        })
+        exclCard.addView(exclHead)
+
+        if (excluded.isNotEmpty()) {
+            exclCard.addView(TextView(this).apply {
+                text = excluded.joinToString("\n")
+                textSize = 12f
+                setTextColor(Color.parseColor("#475569"))
+                setPadding(0, dp(10), 0, 0)
+            })
+        }
+        col.addView(exclCard)
+
+        val verName = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        } catch (_: Exception) { "1.0" }
+
+        col.addView(TextView(this).apply {
+            text = "流量核对 v$verName · 固定签名支持直接覆盖升级"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(20), 0, 0)
+        })
+
+        return scroll
+    }
+
+    private fun showExcludeDialog() {
+        val input = EditText(this).apply {
+            hint = "输入包名，如 org.mozilla.firefox"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("管理排除名单")
+            .setView(input)
+            .setPositiveButton("添加") { _, _ ->
+                val pkg = input.text.toString().trim()
+                if (pkg.isNotEmpty()) {
+                    val next = getExcludedPackages().toMutableSet()
+                    next.add(pkg)
+                    prefs.edit().putStringSet("excluded_pkgs", next).apply()
+                    switchTab(3)
                 }
             }
-        }
+            .setNeutralButton("清空全部") { _, _ ->
+                prefs.edit().remove("excluded_pkgs").apply()
+                switchTab(3)
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun buildPermissionBanner(): View {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg("#FEF3C7", 14, "#F59E0B")
+            background = roundedBg("#FFFBEB", 16, "#FDE68A")
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(10), 0, dp(10)) }
+            ).apply { setMargins(dp(4), 0, dp(4), dp(12)) }
 
             addView(TextView(context).apply {
-                text = "需要先授予「使用情况访问权限」，才能统计所有用户 APP 与系统 APP 的流量明细。"
+                text = "需要先开启「使用情况访问权限」，才能看到每个软件用了多少流量。"
                 textSize = 13f
                 setTextColor(Color.parseColor("#92400E"))
+                setPadding(0, 0, 0, dp(10))
             })
-            addView(Button(context).apply {
-                text = "去开启权限"
-                setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+            addView(pillButton("去开启权限", "#D97706", "#FFFFFF", null, 10, 13f, 14, 9) {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             })
         }
     }
@@ -748,9 +1235,9 @@ class MainActivity : AppCompatActivity() {
     private fun fmtBytes(bytes: Long): String {
         val abs = if (bytes < 0) -bytes else bytes
         return when {
-            abs >= 1024L * 1024L * 1024L -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-            abs >= 1024L * 1024L -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
-            abs >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+            abs >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+            abs >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+            abs >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
             else -> "$bytes B"
         }
     }
@@ -760,43 +1247,86 @@ class MainActivity : AppCompatActivity() {
         return "$prefix${fmtBytes(bytes)}"
     }
 
+    // ==================== 列表适配器（带真实应用图标 + 美观进度条） ====================
     inner class AppTrafficAdapter(
         private val items: List<AppTrafficItem>,
         private val totalSum: Long,
-        private val netFilter: NetworkFilter
+        private val netFilter: NetworkFilter,
+        private val isSystemTab: Boolean
     ) : RecyclerView.Adapter<AppTrafficAdapter.VH>() {
 
-        inner class VH(val root: LinearLayout, val title: TextView, val sub: TextView, val bar: ProgressBar) :
-            RecyclerView.ViewHolder(root)
+        inner class VH(
+            val root: LinearLayout,
+            val icon: ImageView,
+            val nameTv: TextView,
+            val totalTv: TextView,
+            val subTv: TextView,
+            val bar: SingleBarView
+        ) : RecyclerView.ViewHolder(root)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val box = LinearLayout(parent.context).apply {
-                orientation = LinearLayout.VERTICAL
-                background = cardBg("#FFFFFF", 12, "#E2E8F0")
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+            val card = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg("#FFFFFF", 16, "#E8EDF5")
+                setPadding(dp(12), dp(11), dp(14), dp(11))
                 layoutParams = RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, dp(4), 0, dp(4)) }
             }
-            val tvTitle = TextView(parent.context).apply {
-                textSize = 14f
+
+            val iv = ImageView(parent.context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                    setMargins(0, 0, dp(12), 0)
+                }
+            }
+
+            val rightCol = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val topRow = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tvName = TextView(parent.context).apply {
+                textSize = 15f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#0F172A"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val tvTotal = TextView(parent.context).apply {
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(8), 0, 0, 0)
+            }
+            topRow.addView(tvName)
+            topRow.addView(tvTotal)
+
             val tvSub = TextView(parent.context).apply {
                 textSize = 12f
-                setTextColor(Color.parseColor("#475569"))
-                setPadding(0, dp(3), 0, dp(6))
+                setTextColor(Color.parseColor("#64748B"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, dp(7))
             }
-            val pb = ProgressBar(parent.context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 1000
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6))
+
+            val bar = SingleBarView(parent.context).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5))
             }
-            box.addView(tvTitle)
-            box.addView(tvSub)
-            box.addView(pb)
-            return VH(box, tvTitle, tvSub, pb)
+
+            rightCol.addView(topRow)
+            rightCol.addView(tvSub)
+            rightCol.addView(bar)
+
+            card.addView(iv)
+            card.addView(rightCol)
+            return VH(card, iv, tvName, tvTotal, tvSub, bar)
         }
 
         override fun getItemCount(): Int = items.size
@@ -804,15 +1334,120 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             val bytes = bytesForFilter(item, netFilter)
-            val tag = if (item.isSystemApp) "[系统]" else "[用户]"
-            holder.title.text = "$tag ${item.appName}  ·  ${fmtBytes(bytes)}"
-            holder.sub.text = when (netFilter) {
-                NetworkFilter.MOBILE -> "${item.packageName} (UID:${item.uid}) | 移动 ↑${fmtBytes(item.mobileTx)} ↓${fmtBytes(item.mobileRx)}"
-                NetworkFilter.WIFI -> "${item.packageName} (UID:${item.uid}) | Wi-Fi ↑${fmtBytes(item.wifiTx)} ↓${fmtBytes(item.wifiRx)}"
-                NetworkFilter.ALL -> "${item.packageName} (UID:${item.uid}) | 移动 ${fmtBytes(item.mobileTotal)} · Wi-Fi ${fmtBytes(item.wifiTotal)}"
+            val accentHex = if (isSystemTab) "#D97706" else "#2563EB"
+            val barHex = if (isSystemTab) "#F59E0B" else "#3B82F6"
+
+            holder.icon.setImageDrawable(getAppIcon(item.packageName, item.isSystemApp))
+            holder.nameTv.text = item.appName
+            holder.totalTv.text = fmtBytes(bytes)
+            holder.totalTv.setTextColor(Color.parseColor(accentHex))
+
+            holder.subTv.text = when (netFilter) {
+                NetworkFilter.MOBILE -> "上传 ${fmtBytes(item.mobileTx)}  ·  下载 ${fmtBytes(item.mobileRx)}"
+                NetworkFilter.WIFI -> "上传 ${fmtBytes(item.wifiTx)}  ·  下载 ${fmtBytes(item.wifiRx)}"
+                NetworkFilter.ALL -> "移动 ${fmtBytes(item.mobileTotal)}  ·  Wi-Fi ${fmtBytes(item.wifiTotal)}"
             }
-            val pct = if (totalSum > 0) ((bytes * 1000L) / totalSum).toInt().coerceIn(5, 1000) else 0
-            holder.bar.progress = pct
+
+            val ratio = if (totalSum > 0L) (bytes.toFloat() / totalSum.toFloat()).coerceIn(0.02f, 1f) else 0f
+            holder.bar.setProgress(ratio, barHex)
+            holder.root.setOnClickListener { showAppDetailDialog(item) }
+        }
+    }
+
+    // ==================== 自定义绘制小组件（无丑陋系统默认控件） ====================
+    private class SingleBarView(context: Context) : View(context) {
+        private var ratio = 0f
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EEF2F7") }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
+        private val rect = RectF()
+
+        fun setProgress(r: Float, hex: String) {
+            ratio = r.coerceIn(0f, 1f)
+            fillPaint.color = Color.parseColor(hex)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val h = height.toFloat()
+            val w = width.toFloat()
+            val rad = h / 2f
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, rad, rad, trackPaint)
+            if (ratio > 0f) {
+                rect.set(0f, 0f, (w * ratio).coerceAtLeast(h), h)
+                canvas.drawRoundRect(rect, rad, rad, fillPaint)
+            }
+        }
+    }
+
+    private class DualRatioBarView(context: Context, private val leftRatio: Float) : View(context) {
+        private val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
+        private val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
+        private val rect = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val rad = h / 2f
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, rad, rad, rightPaint)
+            val lw = (w * leftRatio.coerceIn(0f, 1f))
+            if (lw > 0f) {
+                rect.set(0f, 0f, lw.coerceAtLeast(h), h)
+                canvas.drawRoundRect(rect, rad, rad, leftPaint)
+            }
+        }
+    }
+
+    private class NavIconView(context: Context, private val kind: Int) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 1.9f * resources.displayMetrics.density
+            color = Color.parseColor("#64748B")
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#64748B")
+        }
+
+        fun setSelectedState(active: Boolean) {
+            val c = Color.parseColor(if (active) "#2563EB" else "#64748B")
+            paint.color = c
+            fillPaint.color = c
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            when (kind) {
+                0 -> { // 柱状/总览图标
+                    val r = w * 0.08f
+                    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.50f, w * 0.34f, h * 0.86f), r, r, fillPaint)
+                    canvas.drawRoundRect(RectF(w * 0.40f, h * 0.18f, w * 0.60f, h * 0.86f), r, r, fillPaint)
+                    canvas.drawRoundRect(RectF(w * 0.66f, h * 0.36f, w * 0.86f, h * 0.86f), r, r, fillPaint)
+                }
+                1 -> { // 四宫格/应用图标
+                    val r = w * 0.09f
+                    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.14f, w * 0.44f, h * 0.44f), r, r, paint)
+                    canvas.drawRoundRect(RectF(w * 0.56f, h * 0.14f, w * 0.86f, h * 0.44f), r, r, paint)
+                    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.56f, w * 0.44f, h * 0.86f), r, r, paint)
+                    canvas.drawRoundRect(RectF(w * 0.56f, h * 0.56f, w * 0.86f, h * 0.86f), r, r, paint)
+                }
+                2 -> { // 仪表/测算图标
+                    canvas.drawCircle(w * 0.5f, h * 0.52f, w * 0.36f, paint)
+                    canvas.drawLine(w * 0.5f, h * 0.52f, w * 0.68f, h * 0.34f, paint)
+                    canvas.drawCircle(w * 0.5f, h * 0.52f, w * 0.06f, fillPaint)
+                }
+                else -> { // 设置齿轮/滑块图标
+                    canvas.drawLine(w * 0.15f, h * 0.32f, w * 0.85f, h * 0.32f, paint)
+                    canvas.drawLine(w * 0.15f, h * 0.68f, w * 0.85f, h * 0.68f, paint)
+                    canvas.drawCircle(w * 0.36f, h * 0.32f, w * 0.10f, fillPaint)
+                    canvas.drawCircle(w * 0.64f, h * 0.68f, w * 0.10f, fillPaint)
+                }
+            }
         }
     }
 }
