@@ -33,12 +33,12 @@ class MonthlyBarChartView(context: Context) : View(context) {
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#64748B")
-        textSize = dp(9.5f)
+        textSize = dp(9f)
         textAlign = Paint.Align.CENTER
     }
     private val selectedTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#1D4ED8")
-        textSize = dp(10f)
+        textSize = dp(9.5f)
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
@@ -177,7 +177,6 @@ class MonthlyBarChartView(context: Context) : View(context) {
             val uH = if (uBytes > 0L) max((uBytes / maxScale).coerceIn(0f, 1f) * chartH, dp(4f)) else 0f
             val sH = if (sBytes > 0L) max((sBytes / maxScale).coerceIn(0f, 1f) * chartH, dp(4f)) else 0f
 
-            // 左侧柱：用户APP（蓝）
             if (uH > 0f) {
                 rect.set(cx - barW - gap / 2f, baseY - uH, cx - gap / 2f, baseY)
                 canvas.drawRoundRect(rect, corner, corner, userPaint)
@@ -186,7 +185,6 @@ class MonthlyBarChartView(context: Context) : View(context) {
                 canvas.drawRoundRect(rect, dp(1f), dp(1f), emptyPaint)
             }
 
-            // 右侧柱：系统APP（橙）
             if (sH > 0f) {
                 rect.set(cx + gap / 2f, baseY - sH, cx + barW + gap / 2f, baseY)
                 canvas.drawRoundRect(rect, corner, corner, sysPaint)
@@ -195,7 +193,6 @@ class MonthlyBarChartView(context: Context) : View(context) {
                 canvas.drawRoundRect(rect, dp(1f), dp(1f), emptyPaint)
             }
 
-            // 顶部总计标注
             val total = uBytes + sBytes
             if (total > 0L) {
                 val topY = baseY - max(uH, sH) - dp(4f)
@@ -204,7 +201,7 @@ class MonthlyBarChartView(context: Context) : View(context) {
             }
 
             val lPaint = if (isSel) selectedTextPaint else textPaint
-            canvas.drawText("${item.month}月", cx, height - dp(7f), lPaint)
+            canvas.drawText(item.label, cx, height - dp(7f), lPaint)
         }
     }
 

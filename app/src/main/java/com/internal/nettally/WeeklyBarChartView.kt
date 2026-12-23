@@ -22,12 +22,12 @@ class WeeklyBarChartView(context: Context) : View(context) {
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#64748B")
-        textSize = dp(11f)
+        textSize = dp(10.5f)
         textAlign = Paint.Align.CENTER
     }
     private val todayTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#1D4ED8")
-        textSize = dp(11f)
+        textSize = dp(10.5f)
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
@@ -123,8 +123,7 @@ class WeeklyBarChartView(context: Context) : View(context) {
             }
 
             val labelPaint = if (idx == todayIndex) todayTextPaint else textPaint
-            val shortLabel = item.label.replace("周", "")
-            canvas.drawText(shortLabel, cx, height - dp(6f), labelPaint)
+            canvas.drawText(item.label, cx, height - dp(6f), labelPaint)
         }
     }
 

@@ -46,9 +46,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'nettally123' }}
         run: |
           if [ "$HAS_KEYSTORE" = "true" ]; then
-            gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.${{ github.run_number }}
+            gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.06
           else
-            gradle assembleDebug -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.${{ github.run_number }}-debug
+            gradle assembleDebug -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.06-debug
           fi
 
       - name: Prepare APK File
@@ -60,7 +60,7 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NetTally-APK-${{ github.run_number }}
+          name: NetTally-v1.0.06-${{ github.run_number }}
           path: NetTally-latest.apk
 
       - name: Publish to GitHub Release (latest)
@@ -69,7 +69,7 @@ jobs:
         run: |
           SIGN_NOTE="已使用固定 Release 签名，支持直接覆盖安装（无需卸载）。"
           if [ "$HAS_KEYSTORE" != "true" ]; then
-            SIGN_NOTE="当前为 Debug 构建。建议运行一次 setup 脚本配置 KEYSTORE_BASE64，以实现永久免卸载覆盖升级。"
+            SIGN_NOTE="当前为 Debug 构建。"
           fi
           gh release delete latest --cleanup-tag --yes || true
-          gh release create latest NetTally-latest.apk             --title "NetTally 最新构建 #${{ github.run_number }}"             --notes "版本号: 1.0.${{ github.run_number }} (versionCode: ${{ github.run_number }}) - $SIGN_NOTE"
+          gh release create latest NetTally-latest.apk             --title "NetTally v1.0.06 (#${{ github.run_number }})"             --notes "版本号: 1.0.06 (build #${{ github.run_number }}) - $SIGN_NOTE"

@@ -37,15 +37,15 @@ class TrafficRepository(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun getCurrentNetworkLabel(): String {
+    fun getCurrentNetworkLabel(strings: AppStrings): String {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.activeNetwork ?: return "无网络连接"
-        val caps = cm.getNetworkCapabilities(net) ?: return "未知网络"
+        val net = cm.activeNetwork ?: return strings.netNone
+        val caps = cm.getNetworkCapabilities(net) ?: return strings.netUnknown
         return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "移动数据"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "以太网"
-            else -> "其他网络"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> strings.netWifi
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> strings.netMobile
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> strings.netEthernet
+            else -> strings.netOther
         }
     }
 
@@ -120,8 +120,8 @@ class TrafficRepository(private val context: Context) {
         return DeviceSummary(mRx, mTx, wRx, wTx)
     }
 
-    fun getWeeklySummary(): List<DailyBarData> {
-        val labels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    fun getWeeklySummary(strings: AppStrings): List<DailyBarData> {
+        val labels = strings.weekdays
         val cal = Calendar.getInstance()
         cal.firstDayOfWeek = Calendar.MONDAY
         cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
@@ -150,7 +150,12 @@ class TrafficRepository(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    fun getCombinedAppTraffic(startMs: Long, endMs: Long, excludedPackages: Set<String> = emptySet()): List<AppTrafficItem> {
+    fun getCombinedAppTraffic(
+        startMs: Long,
+        endMs: Long,
+        excludedPackages: Set<String> = emptySet(),
+        strings: AppStrings
+    ): List<AppTrafficItem> {
         val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
         } else {
@@ -206,13 +211,13 @@ class TrafficRepository(private val context: Context) {
                     Triple("$label$extra", primaryApp.packageName, systemFlag)
                 }
                 uid == NetworkStats.Bucket.UID_REMOVED ->
-                    Triple("已卸载应用", "uid.removed", true)
+                    Triple(strings.uidRemoved, "uid.removed", true)
                 uid == NetworkStats.Bucket.UID_TETHERING ->
-                    Triple("热点共享", "uid.tethering", true)
+                    Triple(strings.uidTethering, "uid.tethering", true)
                 uid == 0 ->
-                    Triple("Android 操作系统/内核", "uid.0", true)
+                    Triple(strings.uidAndroidOs, "uid.0", true)
                 else ->
-                    Triple("系统进程 (UID:$uid)", "uid.$uid", true)
+                    Triple(strings.uidSystemProc(uid), "uid.$uid", true)
             }
 
             if (excludedPackages.contains(pkg)) continue
@@ -234,7 +239,11 @@ class TrafficRepository(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    fun getYearlyMonthlySummary(year: Int, excludedPackages: Set<String> = emptySet()): List<MonthlyBarData> {
+    fun getYearlyMonthlySummary(
+        year: Int,
+        excludedPackages: Set<String> = emptySet(),
+        strings: AppStrings
+    ): List<MonthlyBarData> {
         val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
         } else {
@@ -246,7 +255,6 @@ class TrafficRepository(private val context: Context) {
             uidAppsMap.getOrPut(app.uid) { mutableListOf() }.add(app)
         }
 
-        // Precompute uid -> (pkg, isSystem) once for the whole year
         val uidMetaCache = mutableMapOf<Int, Pair<String, Boolean>>()
         fun resolveUid(uid: Int): Pair<String, Boolean> {
             uidMetaCache[uid]?.let { return it }
@@ -278,8 +286,9 @@ class TrafficRepository(private val context: Context) {
             cal.add(Calendar.MONTH, 1)
             val monthEnd = minOf(cal.timeInMillis, now)
 
+            val mLabel = strings.shortMonth(m + 1)
             if (monthStart >= now) {
-                result.add(MonthlyBarData(year, m + 1, "${m + 1}月", 0L, 0L, 0L, 0L, 0L, 0L))
+                result.add(MonthlyBarData(year, m + 1, mLabel, 0L, 0L, 0L, 0L, 0L, 0L))
                 continue
             }
 
@@ -316,7 +325,7 @@ class TrafficRepository(private val context: Context) {
                 MonthlyBarData(
                     year = year,
                     month = m + 1,
-                    label = "${m + 1}月",
+                    label = mLabel,
                     userMobile = uMobile,
                     userWifi = uWifi,
                     sysMobile = sMobile,
