@@ -1,5 +1,7 @@
 package com.internal.nettally
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -33,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -47,6 +50,10 @@ class MainActivity : AppCompatActivity() {
     private var selectedNet = NetworkFilter.ALL
     private var showingSystemApps = false // false = 左侧「用户应用」, true = 右侧「系统应用」
     private var currentAppList: List<AppTrafficItem> = emptyList()
+    private var selectedMonthYear = Calendar.getInstance().get(Calendar.YEAR)
+    private var selectedMonthIndex = Calendar.getInstance().get(Calendar.MONTH)
+    private var monthlyNetFilter = NetworkFilter.ALL
+    private val monthlyCache = HashMap<Int, List<MonthlyBarData>>()
 
     private data class DeltaRow(
         val name: String,
@@ -90,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        monthlyCache.clear()
         switchTab(currentTab)
     }
 
@@ -140,17 +148,17 @@ class MainActivity : AppCompatActivity() {
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(4), dp(6), dp(4), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val labels = listOf("总览", "应用", "测算", "设置")
+        val labels = listOf("总览", "应用", "月度", "测算", "设置")
         navItems = labels.mapIndexed { idx, title ->
             val icon = NavIconView(this, idx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                layoutParams = LinearLayout.LayoutParams(dp(21), dp(21))
             }
             val tv = TextView(this).apply {
                 text = title
@@ -161,7 +169,7 @@ class MainActivity : AppCompatActivity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(2), dp(6), dp(2), dp(6))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 addView(icon)
                 addView(tv)
@@ -196,7 +204,8 @@ class MainActivity : AppCompatActivity() {
         val view = when (index) {
             0 -> buildHomeView()
             1 -> buildAppsView()
-            2 -> buildDiagnosticsView()
+            2 -> buildMonthlyView()
+            3 -> buildDiagnosticsView()
             else -> buildSettingsView()
         }
         contentContainer.addView(view)
@@ -637,7 +646,7 @@ class MainActivity : AppCompatActivity() {
         val sideTotal = activeList.sumOf { bytesForFilter(it, selectedNet) }
         val sideLabel = if (showingSystemApps) "系统应用" else "用户应用"
         col.addView(TextView(this).apply {
-            text = "${selectedRange.label}${sideLabel}共消耗 ${fmtBytes(sideTotal)} · 点击任意应用可看详情"
+            text = "${selectedRange.label}${sideLabel}共消耗 ${fmtBytes(sideTotal)} · 点击看详情，长按复制包名"
             textSize = 12f
             setTextColor(Color.parseColor("#64748B"))
             setPadding(dp(4), dp(2), dp(4), dp(8))
@@ -672,6 +681,12 @@ class MainActivity : AppCompatActivity() {
                 switchTab(1)
             }
             .show()
+    }
+
+    private fun copyPackageName(pkg: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("package_name", pkg))
+        Toast.makeText(this, "已复制包名：$pkg", Toast.LENGTH_SHORT).show()
     }
 
     private fun showAppDetailDialog(item: AppTrafficItem) {
@@ -712,7 +727,6 @@ class MainActivity : AppCompatActivity() {
                 appendLine("Wi-Fi：${fmtBytes(item.wifiTotal)}")
                 appendLine("  上传 ${fmtBytes(item.wifiTx)}  ·  下载 ${fmtBytes(item.wifiRx)}")
                 appendLine()
-                appendLine("包名：${item.packageName}")
                 append("UID：${item.uid}")
             }
             textSize = 13.5f
@@ -720,13 +734,44 @@ class MainActivity : AppCompatActivity() {
             setLineSpacing(dpf(3f), 1f)
         })
 
+        val pkgRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#F8FAFC", 12, "#E2E8F0")
+            setPadding(dp(12), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(10), 0, 0) }
+            setOnClickListener { copyPackageName(item.packageName) }
+        }
+        pkgRow.addView(TextView(this).apply {
+            text = "包名：${item.packageName}"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        pkgRow.addView(pillButton("复制", "#EFF6FF", "#2563EB", null, 10, 12f, 10, 5) {
+            copyPackageName(item.packageName)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(8), 0, 0, 0) }
+        })
+        box.addView(pkgRow)
+
         AlertDialog.Builder(this)
             .setView(box)
+            .setPositiveButton("复制包名") { _, _ ->
+                copyPackageName(item.packageName)
+            }
             .setNegativeButton("关闭", null)
             .setNeutralButton("排除此应用") { _, _ ->
                 val next = getExcludedPackages().toMutableSet()
                 next.add(item.packageName)
                 prefs.edit().putStringSet("excluded_pkgs", next).apply()
+                monthlyCache.clear()
                 Toast.makeText(this, "已排除 ${item.appName}，可在设置中恢复", Toast.LENGTH_SHORT).show()
                 switchTab(1)
             }
@@ -752,7 +797,377 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== TAB 2: 时段测算（原诊断页，简单易懂） ====================
+    // ==================== TAB 2: 月度统计（每月用户APP/系统APP总流量） ====================
+    private fun buildMonthlyView(): View {
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(22), dp(16), dp(20))
+        }
+        scroll.addView(col)
+
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+
+        // 顶部标题 + 年份切换
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(12))
+        }
+        headRow.addView(TextView(this).apply {
+            text = "月度流量"
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        val yearSwitcher = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#FFFFFF", 16, "#E2E8F0")
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+        yearSwitcher.addView(TextView(this).apply {
+            text = "‹"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#334155"))
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener {
+                selectedMonthYear -= 1
+                selectedMonthIndex = 11
+                switchTab(2)
+            }
+        })
+        yearSwitcher.addView(TextView(this).apply {
+            text = "${selectedMonthYear}年"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            setPadding(dp(4), 0, dp(4), 0)
+        })
+        val canGoNext = selectedMonthYear < currentYear
+        yearSwitcher.addView(TextView(this).apply {
+            text = "›"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (canGoNext) "#334155" else "#CBD5E1"))
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            setOnClickListener {
+                if (canGoNext) {
+                    selectedMonthYear += 1
+                    val nowCal = Calendar.getInstance()
+                    selectedMonthIndex = if (selectedMonthYear == nowCal.get(Calendar.YEAR)) nowCal.get(Calendar.MONTH) else 0
+                    switchTab(2)
+                }
+            }
+        })
+        headRow.addView(yearSwitcher)
+        col.addView(headRow)
+
+        if (!repo.hasUsagePermission()) {
+            col.addView(buildPermissionBanner())
+            return scroll
+        }
+
+        // 网络切换条（全部 / 移动 / Wi-Fi）
+        val netRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBg("#E6ECF5", 14)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(12)) }
+        }
+        val netTabs = listOf(
+            NetworkFilter.ALL to "全部网络",
+            NetworkFilter.MOBILE to "移动数据",
+            NetworkFilter.WIFI to "Wi-Fi"
+        )
+        netTabs.forEach { (nf, label) ->
+            val sel = monthlyNetFilter == nf
+            netRow.addView(TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 13f
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                if (sel) {
+                    background = roundedBg("#FFFFFF", 10)
+                    elevation = dpf(2f)
+                    setTextColor(Color.parseColor("#2563EB"))
+                    setTypeface(null, Typeface.BOLD)
+                } else {
+                    setTextColor(Color.parseColor("#64748B"))
+                }
+                setOnClickListener {
+                    if (monthlyNetFilter != nf) {
+                        monthlyNetFilter = nf
+                        switchTab(2)
+                    }
+                }
+            })
+        }
+        col.addView(netRow)
+
+        val monthlyList = monthlyCache.getOrPut(selectedMonthYear) {
+            repo.getYearlyMonthlySummary(selectedMonthYear, getExcludedPackages())
+        }
+
+        fun uBytes(item: MonthlyBarData): Long = when (monthlyNetFilter) {
+            NetworkFilter.ALL -> item.userTotal
+            NetworkFilter.MOBILE -> item.userMobile
+            NetworkFilter.WIFI -> item.userWifi
+        }
+
+        fun sBytes(item: MonthlyBarData): Long = when (monthlyNetFilter) {
+            NetworkFilter.ALL -> item.sysTotal
+            NetworkFilter.MOBILE -> item.sysMobile
+            NetworkFilter.WIFI -> item.sysWifi
+        }
+
+        fun dBytes(item: MonthlyBarData): Long = when (monthlyNetFilter) {
+            NetworkFilter.ALL -> item.deviceTotal
+            NetworkFilter.MOBILE -> item.deviceMobile
+            NetworkFilter.WIFI -> item.deviceWifi
+        }
+
+        // 年度总览双卡（用户APP全年合计 / 系统APP全年合计）
+        val yearUserSum = monthlyList.sumOf { uBytes(it) }
+        val yearSysSum = monthlyList.sumOf { sBytes(it) }
+
+        val yearRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        fun yearCard(title: String, bytes: Long, bgHex: String, strokeHex: String, accentHex: String): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(bgHex, 18, strokeHex)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                }
+                addView(TextView(context).apply {
+                    text = title
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(accentHex))
+                })
+                addView(TextView(context).apply {
+                    text = fmtBytes(bytes)
+                    textSize = 20f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#0F172A"))
+                    setPadding(0, dp(5), 0, 0)
+                })
+            }
+        }
+        yearRow.addView(yearCard("${selectedMonthYear}年 用户APP总计", yearUserSum, "#EFF6FF", "#BFDBFE", "#2563EB"))
+        yearRow.addView(yearCard("${selectedMonthYear}年 系统APP总计", yearSysSum, "#FFFBEB", "#FDE68A", "#D97706"))
+        col.addView(yearRow)
+
+        // 核心图表卡片：12个月 用户APP vs 系统APP 柱状图
+        val chartCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 20, "#E8EDF5")
+            setPadding(dp(14), dp(16), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(4), 0, dp(4), dp(14)) }
+        }
+        val chartHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        chartHead.addView(TextView(this).apply {
+            text = "每月用量图（点击月份可查看）"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        chartHead.addView(TextView(this).apply {
+            text = "● 用户"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#3B82F6"))
+            setPadding(0, 0, dp(8), 0)
+        })
+        chartHead.addView(TextView(this).apply {
+            text = "● 系统"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#F59E0B"))
+        })
+        chartCard.addView(chartHead)
+
+        val detailCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#FFFFFF", 18, "#E8EDF5")
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(4), 0, dp(4), dp(14)) }
+        }
+
+        fun renderSelectedMonthDetail(idx: Int) {
+            detailCard.removeAllViews()
+            val item = monthlyList[idx]
+            val uVal = uBytes(item)
+            val sVal = sBytes(item)
+            val sumVal = uVal + sVal
+            val devVal = dBytes(item)
+
+            detailCard.addView(TextView(this).apply {
+                text = "${item.year}年${item.month}月 流量拆解（${monthlyNetFilter.label}）"
+                textSize = 15.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+            })
+            detailCard.addView(TextView(this).apply {
+                text = "当月应用合计：${fmtBytes(sumVal)}"
+                textSize = 19f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#1D4ED8"))
+                setPadding(0, dp(6), 0, dp(10))
+            })
+
+            val ratio = if (sumVal > 0L) uVal.toFloat() / sumVal.toFloat() else 0.5f
+            detailCard.addView(DualRatioBarView(this, ratio).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)).apply {
+                    setMargins(0, 0, 0, dp(12))
+                }
+            })
+
+            val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun subCell(title: String, colorHex: String, mainBytes: Long, detailText: String): LinearLayout {
+                return LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = roundedBg("#F8FAFC", 12, "#E8EDF5")
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(4), 0, dp(4), 0)
+                    }
+                    addView(TextView(context).apply {
+                        text = "● $title"
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor(colorHex))
+                    })
+                    addView(TextView(context).apply {
+                        text = fmtBytes(mainBytes)
+                        textSize = 16.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#0F172A"))
+                        setPadding(0, dp(3), 0, dp(3))
+                    })
+                    addView(TextView(context).apply {
+                        text = detailText
+                        textSize = 11.5f
+                        setTextColor(Color.parseColor("#64748B"))
+                    })
+                }
+            }
+
+            subRow.addView(subCell("用户APP", "#2563EB", uVal, "移动 ${fmtBytes(item.userMobile)}\nWi-Fi ${fmtBytes(item.userWifi)}"))
+            subRow.addView(subCell("系统APP", "#D97706", sVal, "移动 ${fmtBytes(item.sysMobile)}\nWi-Fi ${fmtBytes(item.sysWifi)}"))
+            detailCard.addView(subRow)
+
+            detailCard.addView(TextView(this).apply {
+                text = "设备级总统计：${fmtBytes(devVal)}（含系统底层/未归属流量）"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(4), dp(8), dp(4), 0)
+            })
+        }
+
+        val chartView = MonthlyBarChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+            setData(monthlyList, monthlyNetFilter, selectedMonthIndex)
+            onMonthSelected = { idx ->
+                selectedMonthIndex = idx
+                renderSelectedMonthDetail(idx)
+            }
+        }
+        chartCard.addView(chartView)
+        col.addView(chartCard)
+
+        renderSelectedMonthDetail(selectedMonthIndex)
+        col.addView(detailCard)
+
+        // 各月明细清单（倒序，方便直接看最近月份）
+        col.addView(TextView(this).apply {
+            text = "${selectedMonthYear}年各月汇总"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            setPadding(dp(6), dp(2), dp(6), dp(8))
+        })
+
+        val nowCal = Calendar.getInstance()
+        val maxMonthToShow = if (selectedMonthYear == nowCal.get(Calendar.YEAR)) nowCal.get(Calendar.MONTH) else 11
+        for (idx in maxMonthToShow downTo 0) {
+            val item = monthlyList[idx]
+            val uVal = uBytes(item)
+            val sVal = sBytes(item)
+            val sumVal = uVal + sVal
+            val rowCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg("#FFFFFF", 14, "#E8EDF5")
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(dp(4), dp(3), dp(4), dp(3)) }
+                setOnClickListener {
+                    selectedMonthIndex = idx
+                    chartView.setSelectedMonth(idx)
+                    renderSelectedMonthDetail(idx)
+                    scroll.smoothScrollTo(0, 0)
+                }
+            }
+            rowCard.addView(TextView(this).apply {
+                text = item.label
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+                layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            rowCard.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(context).apply {
+                    text = "用户 ${fmtBytes(uVal)}  ·  系统 ${fmtBytes(sVal)}"
+                    textSize = 12.5f
+                    setTextColor(Color.parseColor("#475569"))
+                })
+            })
+            rowCard.addView(TextView(this).apply {
+                text = fmtBytes(sumVal)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (sumVal > 0L) "#2563EB" else "#94A3B8"))
+            })
+            col.addView(rowCard)
+        }
+
+        col.addView(TextView(this).apply {
+            text = "说明：能查到几个月的历史记录取决于手机系统本身保留流量数据的时长（通常为最近 3~12 个月）。"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(6), dp(12), dp(6), dp(6))
+            setLineSpacing(dpf(2f), 1f)
+        })
+
+        return scroll
+    }
+
+    // ==================== TAB 3: 时段测算（原诊断页，简单易懂） ====================
     private fun buildDiagnosticsView(): View {
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val col = LinearLayout(this).apply {
@@ -1081,7 +1496,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("选择每日起点时间")
                 .setItems(hours) { _, which ->
                     prefs.edit().putInt("reset_hour", which).apply()
-                    switchTab(3)
+                    switchTab(4)
                 }
                 .show()
         })
@@ -1193,12 +1608,14 @@ class MainActivity : AppCompatActivity() {
                     val next = getExcludedPackages().toMutableSet()
                     next.add(pkg)
                     prefs.edit().putStringSet("excluded_pkgs", next).apply()
-                    switchTab(3)
+                    monthlyCache.clear()
+                    switchTab(4)
                 }
             }
             .setNeutralButton("清空全部") { _, _ ->
                 prefs.edit().remove("excluded_pkgs").apply()
-                switchTab(3)
+                monthlyCache.clear()
+                switchTab(4)
             }
             .setNegativeButton("取消", null)
             .show()
@@ -1351,6 +1768,10 @@ class MainActivity : AppCompatActivity() {
             val ratio = if (totalSum > 0L) (bytes.toFloat() / totalSum.toFloat()).coerceIn(0.02f, 1f) else 0f
             holder.bar.setProgress(ratio, barHex)
             holder.root.setOnClickListener { showAppDetailDialog(item) }
+            holder.root.setOnLongClickListener {
+                copyPackageName(item.packageName)
+                true
+            }
         }
     }
 
@@ -1436,7 +1857,16 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawRoundRect(RectF(w * 0.14f, h * 0.56f, w * 0.44f, h * 0.86f), r, r, paint)
                     canvas.drawRoundRect(RectF(w * 0.56f, h * 0.56f, w * 0.86f, h * 0.86f), r, r, paint)
                 }
-                2 -> { // 仪表/测算图标
+                2 -> { // 日历/月度图标
+                    val r = w * 0.12f
+                    canvas.drawRoundRect(RectF(w * 0.14f, h * 0.22f, w * 0.86f, h * 0.86f), r, r, paint)
+                    canvas.drawLine(w * 0.14f, h * 0.44f, w * 0.86f, h * 0.44f, paint)
+                    canvas.drawLine(w * 0.34f, h * 0.12f, w * 0.34f, h * 0.28f, paint)
+                    canvas.drawLine(w * 0.66f, h * 0.12f, w * 0.66f, h * 0.28f, paint)
+                    canvas.drawCircle(w * 0.36f, h * 0.64f, w * 0.055f, fillPaint)
+                    canvas.drawCircle(w * 0.64f, h * 0.64f, w * 0.055f, fillPaint)
+                }
+                3 -> { // 仪表/测算图标
                     canvas.drawCircle(w * 0.5f, h * 0.52f, w * 0.36f, paint)
                     canvas.drawLine(w * 0.5f, h * 0.52f, w * 0.68f, h * 0.34f, paint)
                     canvas.drawCircle(w * 0.5f, h * 0.52f, w * 0.06f, fillPaint)

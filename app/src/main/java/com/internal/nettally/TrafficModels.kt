@@ -53,3 +53,20 @@ enum class AppTypeFilter(val label: String) {
     USER_ONLY("仅用户APP"),
     SYSTEM_ONLY("仅系统APP")
 }
+
+data class MonthlyBarData(
+    val year: Int,
+    val month: Int,
+    val label: String,
+    val userMobile: Long,
+    val userWifi: Long,
+    val sysMobile: Long,
+    val sysWifi: Long,
+    val deviceMobile: Long,
+    val deviceWifi: Long
+) {
+    val userTotal: Long get() = userMobile + userWifi
+    val sysTotal: Long get() = sysMobile + sysWifi
+    val allAppTotal: Long get() = userTotal + sysTotal
+    val deviceTotal: Long get() = deviceMobile + deviceWifi
+}

@@ -232,4 +232,100 @@ class TrafficRepository(private val context: Context) {
         }
         return items.sortedByDescending { it.allTotal }
     }
+
+    @Suppress("DEPRECATION")
+    fun getYearlyMonthlySummary(year: Int, excludedPackages: Set<String> = emptySet()): List<MonthlyBarData> {
+        val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+        } else {
+            pm.getInstalledApplications(0)
+        }
+
+        val uidAppsMap = mutableMapOf<Int, MutableList<ApplicationInfo>>()
+        for (app in installedApps) {
+            uidAppsMap.getOrPut(app.uid) { mutableListOf() }.add(app)
+        }
+
+        // Precompute uid -> (pkg, isSystem) once for the whole year
+        val uidMetaCache = mutableMapOf<Int, Pair<String, Boolean>>()
+        fun resolveUid(uid: Int): Pair<String, Boolean> {
+            uidMetaCache[uid]?.let { return it }
+            val primaryApp = uidAppsMap[uid]?.firstOrNull()
+            val meta = when {
+                primaryApp != null -> {
+                    val systemFlag = (primaryApp.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                            (primaryApp.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                    primaryApp.packageName to systemFlag
+                }
+                uid == NetworkStats.Bucket.UID_REMOVED -> "uid.removed" to true
+                uid == NetworkStats.Bucket.UID_TETHERING -> "uid.tethering" to true
+                uid == 0 -> "uid.0" to true
+                else -> "uid.$uid" to true
+            }
+            uidMetaCache[uid] = meta
+            return meta
+        }
+
+        val now = System.currentTimeMillis()
+        val result = mutableListOf<MonthlyBarData>()
+        val cal = Calendar.getInstance()
+
+        for (m in 0 until 12) {
+            cal.clear()
+            cal.set(year, m, 1, 0, 0, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            val monthStart = cal.timeInMillis
+            cal.add(Calendar.MONTH, 1)
+            val monthEnd = minOf(cal.timeInMillis, now)
+
+            if (monthStart >= now) {
+                result.add(MonthlyBarData(year, m + 1, "${m + 1}月", 0L, 0L, 0L, 0L, 0L, 0L))
+                continue
+            }
+
+            val devSum = getDeviceSummary(monthStart, monthEnd)
+            var uMobile = 0L
+            var sMobile = 0L
+            var uWifi = 0L
+            var sWifi = 0L
+
+            fun collectMonth(netType: Int, isWifi: Boolean) {
+                try {
+                    val stats = statsManager.querySummary(netType, null, monthStart, monthEnd)
+                    val bucket = NetworkStats.Bucket()
+                    while (stats.hasNextBucket()) {
+                        stats.getNextBucket(bucket)
+                        val bytes = bucket.rxBytes + bucket.txBytes
+                        if (bytes <= 0L) continue
+                        val (pkg, isSys) = resolveUid(bucket.uid)
+                        if (excludedPackages.contains(pkg)) continue
+                        if (isWifi) {
+                            if (isSys) sWifi += bytes else uWifi += bytes
+                        } else {
+                            if (isSys) sMobile += bytes else uMobile += bytes
+                        }
+                    }
+                    stats.close()
+                } catch (_: Exception) {}
+            }
+
+            collectMonth(ConnectivityManager.TYPE_MOBILE, false)
+            collectMonth(ConnectivityManager.TYPE_WIFI, true)
+
+            result.add(
+                MonthlyBarData(
+                    year = year,
+                    month = m + 1,
+                    label = "${m + 1}月",
+                    userMobile = uMobile,
+                    userWifi = uWifi,
+                    sysMobile = sMobile,
+                    sysWifi = sWifi,
+                    deviceMobile = devSum.mobileTotal,
+                    deviceWifi = devSum.wifiTotal
+                )
+            )
+        }
+        return result
+    }
 }
