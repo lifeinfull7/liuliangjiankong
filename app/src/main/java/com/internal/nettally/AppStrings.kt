@@ -58,7 +58,7 @@ class AppStrings(val lang: AppLanguage) {
         AppLanguage.AUTO -> zhCn
     }
 
-    val appName get() = pick("流量核对", "流量核對", "데이터 확인", "NetTally", "Semak Data", "データ確認", "Kiểm Tra Dữ Liệu")
+    val appName get() = pick("字节标记", "字節標記", "ByteMark", "ByteMark", "ByteMark", "ByteMark", "ByteMark")
 
     // Bottom Nav (Order: 总览, 月度, 应用, 测算, 设置)
     val navHome get() = pick("总览", "總覽", "개요", "Home", "Ringkas", "概要", "Tổng quan")

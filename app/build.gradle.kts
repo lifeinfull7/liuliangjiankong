@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val ciVersionCode = (project.findProperty("ciVersionCode") as String?)?.toIntOrNull() ?: 6
-val ciVersionName = (project.findProperty("ciVersionName") as String?) ?: "1.0.06"
+val ciVersionCode = (project.findProperty("ciVersionCode") as String?)?.toIntOrNull() ?: 7
+val ciVersionName = (project.findProperty("ciVersionName") as String?) ?: "1.0.07"
 
 android {
     namespace = "com.internal.nettally"
@@ -16,7 +16,7 @@ android {
         applicationId = "com.internal.nettally"
         minSdk = 24
         targetSdk = 34
-        versionCode = maxOf(ciVersionCode, 6)
+        versionCode = maxOf(ciVersionCode, 7)
         versionName = ciVersionName
     }
 

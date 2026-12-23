@@ -1,4 +1,4 @@
-name: Build & Release NetTally APK
+name: Build & Release ByteMark APK
 
 on:
   push:
@@ -46,22 +46,22 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'nettally123' }}
         run: |
           if [ "$HAS_KEYSTORE" = "true" ]; then
-            gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.06
+            gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.07
           else
-            gradle assembleDebug -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.06-debug
+            gradle assembleDebug -PciVersionCode=${{ github.run_number }} -PciVersionName=1.0.07-debug
           fi
 
       - name: Prepare APK File
         run: |
           APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "Found APK: $APK_PATH"
-          cp "$APK_PATH" NetTally-latest.apk
+          cp "$APK_PATH" ByteMark-latest.apk
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NetTally-v1.0.06-${{ github.run_number }}
-          path: NetTally-latest.apk
+          name: ByteMark-v1.0.07-${{ github.run_number }}
+          path: ByteMark-latest.apk
 
       - name: Publish to GitHub Release (latest)
         env:
@@ -72,4 +72,4 @@ jobs:
             SIGN_NOTE="当前为 Debug 构建。"
           fi
           gh release delete latest --cleanup-tag --yes || true
-          gh release create latest NetTally-latest.apk             --title "NetTally v1.0.06 (#${{ github.run_number }})"             --notes "版本号: 1.0.06 (build #${{ github.run_number }}) - $SIGN_NOTE"
+          gh release create latest ByteMark-latest.apk             --title "ByteMark 字节标记 v1.0.07 (#${{ github.run_number }})"             --notes "版本号: 1.0.07 (build #${{ github.run_number }}) - $SIGN_NOTE"
