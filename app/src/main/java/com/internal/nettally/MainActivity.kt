@@ -1248,7 +1248,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ==================== 列表适配器（带真实应用图标 + 美观进度条） ====================
-    inner class AppTrafficAdapter(
+    private inner class AppTrafficAdapter(
         private val items: List<AppTrafficItem>,
         private val totalSum: Long,
         private val netFilter: NetworkFilter,
@@ -1355,7 +1355,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ==================== 自定义绘制小组件（无丑陋系统默认控件） ====================
-    private class SingleBarView(context: Context) : View(context) {
+    class SingleBarView(context: Context) : View(context) {
         private var ratio = 0f
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EEF2F7") }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
@@ -1380,7 +1380,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private class DualRatioBarView(context: Context, private val leftRatio: Float) : View(context) {
+    class DualRatioBarView(context: Context, private val leftRatio: Float) : View(context) {
         private val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
         private val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
         private val rect = RectF()
@@ -1399,7 +1399,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private class NavIconView(context: Context, private val kind: Int) : View(context) {
+    class NavIconView(context: Context, private val kind: Int) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
